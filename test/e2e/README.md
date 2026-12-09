@@ -60,13 +60,33 @@ make kind-delete KIND_CLUSTER_NAME=auth-operator-e2e-addon
 ### Namespace RoleBindings readiness gate
 
 `namespace_status_e2e_test.go` runs in the **E2E Helm Tests** CI job through
-the `helm` label filter. It installs a dedicated release with chart defaults,
-then verifies that a namespace labelled `t-caas.telekom.com/owner` reports
-`AuthOperatorRoleBindingsReady=False` (`AuthOperatorRoleBindingsPending`)
-while the ClusterRole referenced by a selecting BindDefinition is missing,
-becomes ready for `kubectl wait --for=condition=AuthOperatorRoleBindingsReady`
-once it exists, and then lets the bound subject create a Secret. It also covers
-`AuthOperatorRoleBindingsNotRequired` and namespaces without the owner label.
+the `helm` label filter. It installs a dedicated release with chart defaults
+and covers the `AuthOperatorRoleBindingsReady` condition end to end:
+
+- Pending while the ClusterRole referenced by a selecting BindDefinition is
+  missing, then ready for `kubectl wait --for=condition=AuthOperatorRoleBindingsReady`,
+  after which the bound subject can create a Secret; both transitions are
+  recorded as events in `default`.
+- `AuthOperatorRoleBindingsNotRequired`, and no condition without the owner label.
+- Back to Pending when a referenced ClusterRole is deleted, and Pending (not
+  Failed) while a `missing-role-policy: error` BindDefinition is stalled with
+  `MissingRoleRefs`.
+- RestrictedBindDefinitions: counted only inside their RBACPolicy `appliesTo`
+  scope, Failed (with a `Warning` event) while one in scope violates its policy,
+  and re-evaluated when the policy scope changes.
+- Removing the owner label removes the condition even when another field
+  manager co-owns it, and keeps other conditions.
+- Flux (label `flux`): installs source-controller and kustomize-controller from
+  the pinned Flux release (`E2E_FLUX_INSTALL_URL`, verified against
+  `E2E_FLUX_INSTALL_SHA256`) and serves the sources from an in-cluster OCI
+  registry. A Kustomization that creates the namespace with the documented
+  `healthCheckExprs` stays in progress, and a dependent Kustomization that
+  impersonates the tenant ServiceAccount does not apply, until the ClusterRole
+  exists. A namespace selected by a failing RestrictedBindDefinition fails its
+  Kustomization with `HealthCheckFailed` well before the timeout.
+- `controller.namespaceStatusConcurrency=0` stops reporting, and
+  `hack/remove-namespace-rolebindings-condition.sh` (also with `DRY_RUN=true`)
+  removes only the stale condition.
 
 To run only these specs on an isolated Kind cluster:
 
